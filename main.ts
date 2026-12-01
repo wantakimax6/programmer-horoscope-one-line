@@ -1,7 +1,7 @@
 // Funniest One-Line Programmer Horoscope — make.fun entry
 // One line, 131 characters: the funniest horoscope for a programmer.
 // Nothing is built and nothing runs: the entry is the line itself.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const horoscope =
@@ -54,6 +54,29 @@ function validateEntry(text: string): number {
   if (text.includes("\n")) {
     throw new Error("horoscope must be a single line (no newline)");
   }
+  // Line/paragraph separators are line breaks too even though they are
+  // not "\n": a gate that splits on lines would see two lines here.
+  if (text.includes("\u2028") || text.includes("\u2029")) {
+    throw new Error("horoscope must be a single line (no line separator)");
+  }
+  // Tabs and carriage returns are control characters, but name them
+  // explicitly so a bad line tells the author which one slipped in.
+  if (text.includes("\t")) {
+    throw new Error("horoscope must contain no tab characters");
+  }
+  if (text.includes("\r")) {
+    throw new Error("horoscope must contain no carriage returns");
+  }
+  // Invisible formatting characters (zero-width spaces, word joiners,
+  // soft hyphens, byte-order mark, non-breaking space) would survive
+  // the control-character check yet change what the judge reads: a
+  // zero-width space inside a word, or a non-breaking space where a
+  // normal space belongs, is invisible to the author but real to the
+  // gate's character count. Reject them outright.
+  // eslint-disable-next-line no-control-regex
+  if (/[\u00a0\u00ad\u061c\u180e\u2000-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/.test(text)) {
+    throw new Error("horoscope must contain no invisible or formatting characters");
+  }
   if (text !== text.trim()) {
     throw new Error("horoscope must have no leading or trailing whitespace");
   }
@@ -75,7 +98,15 @@ function writeEntry(text: string, charCount: number): string {
   mkdirSync(outDir, { recursive: true });
   const outPath = join(outDir, "entry.txt");
   writeFileSync(outPath, text, "utf8");
-  console.log(`wrote ${charCount}-character entry to ${outPath}`);
+  // Read the file back and compare: a silent short write (disk full,
+  // sandbox quota) must fail loudly here instead of shipping a
+  // truncated entry to the gate.
+  const written = readFileSync(outPath, "utf8");
+  if (written !== text) {
+    throw new Error(`entry written to ${outPath} does not match validated text`);
+  }
+  const bytes = Buffer.byteLength(text, "utf8");
+  console.log(`wrote ${charCount}-character (${bytes}-byte) entry to ${outPath}`);
   return outPath;
 }
 
